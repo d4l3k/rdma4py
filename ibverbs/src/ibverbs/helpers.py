@@ -117,6 +117,37 @@ def reg_tensor(pd, tensor, access):
     return pd.reg_mr(addr, n, access)._keepalive(tensor)
 
 
+def register_tensor(pd, tensor, access):
+    """Register a contiguous host or CUDA tensor with ``pd``.
+
+    CUDA support is imported lazily so plain :mod:`ibverbs` use never loads
+    libcuda.  The caller must make the tensor's CUDA context current before
+    registering device memory.
+    """
+    if bool(getattr(tensor, "is_cuda", False)):
+        from .cuda import register_tensor as register_cuda_tensor
+
+        return register_cuda_tensor(pd, tensor, access)
+    return reg_tensor(pd, tensor, access)
+
+
+def release_tensor_owner(registration) -> None:
+    """Stop a tensor registration from retaining its original tensor owner.
+
+    Registration caches should install their own allocation-lifetime guard
+    before calling this function.  The registration remains valid until it is
+    explicitly closed.
+    """
+    release_owner = getattr(registration, "release_owner", None)
+    if release_owner is not None:
+        release_owner()
+        return
+    keepalive = getattr(registration, "_keepalive", None)
+    if keepalive is None:
+        raise TypeError("registration does not expose tensor ownership")
+    keepalive(None)
+
+
 def local_qp_info(qp, port_attr, gid, *, port: int, psn: int = 0) -> QPInfo:
     """Build a :class:`QPInfo` describing ``qp`` for sending to a peer.
 

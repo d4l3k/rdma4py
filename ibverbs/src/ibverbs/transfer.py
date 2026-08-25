@@ -28,8 +28,8 @@ _MAX_SGE_LENGTH = (1 << 32) - 1
 _MAX_WR_ID = (1 << 64) - 1
 
 
-class RdmaReadError(RuntimeError):
-    """Raised when a read batch cannot safely continue.
+class RdmaTransferError(RuntimeError):
+    """Raised when a transfer batch cannot safely continue.
 
     Posting and completion failures poison the scheduler because outstanding
     work cannot be cancelled through the verbs API.  Recreate the QPs before
@@ -37,13 +37,13 @@ class RdmaReadError(RuntimeError):
     """
 
 
-class RdmaReadTimeout(TimeoutError):
-    """Raised when a read batch does not complete before its deadline."""
+class RdmaTransferTimeout(TimeoutError):
+    """Raised when a transfer batch does not complete before its deadline."""
 
 
 @dataclass(frozen=True)
-class RdmaReadRequest:
-    """Describe one local destination and one remote source byte range.
+class RdmaTransferRequest:
+    """Common registered-memory range for an RDMA read or write request.
 
     Args:
         local_mr: Registered local memory exposing ``sge(length, offset=...)``.
@@ -91,6 +91,59 @@ class RdmaReadRequest:
         object.__setattr__(self, "local_offset", local_offset)
         object.__setattr__(self, "remote_offset", remote_offset)
 
+    @classmethod
+    def read(
+        cls,
+        local_mr: Any,
+        remote_memory: Any,
+        *,
+        length: int | None = None,
+        local_offset: int = 0,
+        remote_offset: int = 0,
+        tag: Any = None,
+    ) -> "RdmaReadRequest":
+        """Build a read from an exported remote-memory descriptor."""
+        if length is None:
+            length = int(remote_memory.nbytes) - int(remote_offset)
+        return RdmaReadRequest(
+            local_mr,
+            remote_memory.address,
+            remote_memory.rkey,
+            length,
+            local_offset=local_offset,
+            remote_offset=remote_offset,
+            tag=tag,
+        )
+
+    @classmethod
+    def write(
+        cls,
+        local_mr: Any,
+        remote_memory: Any,
+        *,
+        length: int | None = None,
+        local_offset: int = 0,
+        remote_offset: int = 0,
+        tag: Any = None,
+    ) -> "RdmaWriteRequest":
+        """Build a write to an exported remote-memory descriptor."""
+        if length is None:
+            length = int(remote_memory.nbytes) - int(remote_offset)
+        return RdmaWriteRequest(
+            local_mr,
+            remote_memory.address,
+            remote_memory.rkey,
+            length,
+            local_offset=local_offset,
+            remote_offset=remote_offset,
+            tag=tag,
+        )
+
+
+@dataclass(frozen=True)
+class RdmaReadRequest(RdmaTransferRequest):
+    """Describe one local destination and one remote source byte range."""
+
 
 @dataclass(frozen=True)
 class RdmaWriteRequest(RdmaReadRequest):
@@ -103,7 +156,7 @@ class RdmaWriteRequest(RdmaReadRequest):
 
 
 @dataclass(frozen=True)
-class _ReadChunk:
+class _TransferChunk:
     request_index: int
     request: RdmaReadRequest
     offset: int
@@ -111,22 +164,22 @@ class _ReadChunk:
 
 
 @dataclass(frozen=True)
-class _PendingRead:
+class _PendingTransfer:
     qp_index: int
-    chunk: _ReadChunk
+    chunk: _TransferChunk
 
 
-class RdmaReadBatch:
-    """State and counters for one submitted group of RDMA reads.
+class RdmaTransferBatch:
+    """State and counters for one submitted group of RDMA transfers.
 
-    Instances are created by :meth:`RdmaReadScheduler.submit`.  A batch can be
-    advanced manually with :meth:`RdmaReadScheduler.progress`, or waited on
+    Instances are created by :meth:`RdmaTransferScheduler.submit`.  A batch can be
+    advanced manually with :meth:`RdmaTransferScheduler.progress`, or waited on
     with the scheduler's synchronous or asynchronous wait methods.
     """
 
     def __init__(
         self,
-        scheduler: "RdmaReadScheduler",
+        scheduler: "RdmaTransferScheduler",
         requests: tuple[RdmaReadRequest | RdmaWriteRequest, ...],
         total_chunks: int,
         on_complete: Callable[[], None] | None,
@@ -144,7 +197,7 @@ class RdmaReadBatch:
 
     @property
     def done(self) -> bool:
-        """Whether all reads completed or the batch failed."""
+        """Whether all transfers completed or the batch failed."""
         return self._done
 
     @property
@@ -158,7 +211,7 @@ class RdmaReadBatch:
             raise self.error
 
 
-class RdmaReadScheduler:
+class RdmaTransferScheduler:
     """Continuously pipeline RDMA reads or writes over multiple RC QPs.
 
     Use :meth:`create` to allocate QPs and CQs that share an existing context
@@ -224,10 +277,10 @@ class RdmaReadScheduler:
         self.pd = pd
         self._owns_resources = bool(owns_resources)
         self._clock = clock
-        self._active: RdmaReadBatch | None = None
+        self._active: RdmaTransferBatch | None = None
         self._chunk_iter: Any = None
         self._input_exhausted = True
-        self._pending: dict[int, _PendingRead] = {}
+        self._pending: dict[int, _PendingTransfer] = {}
         self._outstanding = [0] * len(qps)
         self._next_wr_id = 1
         self._closed = False
@@ -245,7 +298,7 @@ class RdmaReadScheduler:
         poll_batch: int | None = None,
         cq_slack: int = 8,
         clock: Callable[[], float] = time.monotonic,
-    ) -> "RdmaReadScheduler":
+    ) -> "RdmaTransferScheduler":
         """Allocate RC QPs/CQs sharing ``context`` and ``pd``.
 
         The scheduler owns the created QPs and CQs, but never closes the
@@ -408,7 +461,7 @@ class RdmaReadScheduler:
         requests: Iterable[RdmaReadRequest | RdmaWriteRequest],
         *,
         on_complete: Callable[[], None] | None = None,
-    ) -> RdmaReadBatch:
+    ) -> RdmaTransferBatch:
         """Submit a batch and fill every QP up to its configured depth.
 
         ``on_complete`` runs exactly once, after all successful completions.
@@ -417,7 +470,7 @@ class RdmaReadScheduler:
         """
         self._ensure_usable()
         if self._active is not None:
-            raise RuntimeError("another RDMA read batch is already active")
+            raise RuntimeError("another RDMA transfer batch is already active")
         if on_complete is not None and not callable(on_complete):
             raise TypeError("on_complete must be callable")
         converted = []
@@ -431,7 +484,7 @@ class RdmaReadScheduler:
         total_chunks = sum(
             math.ceil(request.length / self.chunk_size) for request in request_tuple
         )
-        batch = RdmaReadBatch(self, request_tuple, total_chunks, on_complete)
+        batch = RdmaTransferBatch(self, request_tuple, total_chunks, on_complete)
         self._active = batch
         self._chunk_iter = self._iter_chunks(request_tuple)
         self._input_exhausted = total_chunks == 0
@@ -441,11 +494,11 @@ class RdmaReadScheduler:
         try:
             self._refill()
         except BaseException as error:
-            self._fail_transport(batch, error, "posting RDMA reads failed")
+            self._fail_transport(batch, error, "posting RDMA transfers failed")
             batch.raise_for_status()
         return batch
 
-    def progress(self, batch: RdmaReadBatch) -> int:
+    def progress(self, batch: RdmaTransferBatch) -> int:
         """Poll all CQs once, route completions, and refill freed QP slots.
 
         Returns the number of completions processed.  A completion or posting
@@ -464,11 +517,11 @@ class RdmaReadScheduler:
                 for wc in cq.poll(count):
                     pending = self._pending.pop(int(wc.wr_id), None)
                     if pending is None:
-                        raise RdmaReadError(
+                        raise RdmaTransferError(
                             "completion has unknown wr_id %d" % int(wc.wr_id)
                         )
                     if pending.qp_index != qp_index:
-                        raise RdmaReadError(
+                        raise RdmaTransferError(
                             "completion wr_id %d arrived on the wrong CQ"
                             % int(wc.wr_id)
                         )
@@ -482,17 +535,17 @@ class RdmaReadScheduler:
             if self._input_exhausted and not self._pending:
                 self._finish_success(batch)
         except BaseException as error:
-            self._fail_transport(batch, error, "RDMA read progress failed")
+            self._fail_transport(batch, error, "RDMA transfer progress failed")
             batch.raise_for_status()
         return completed
 
     def wait(
         self,
-        batch: RdmaReadBatch,
+        batch: RdmaTransferBatch,
         *,
         timeout: float | None = 30.0,
         idle_sleep: float = 0.0,
-    ) -> RdmaReadBatch:
+    ) -> RdmaTransferBatch:
         """Drive progress synchronously until ``batch`` completes.
 
         A timeout poisons the scheduler and destroys resources created by
@@ -506,8 +559,8 @@ class RdmaReadScheduler:
                 if batch.done:
                     break
                 if deadline is not None and self._clock() >= deadline:
-                    error = RdmaReadTimeout(
-                        "timed out after %d of %d RDMA reads completed"
+                    error = RdmaTransferTimeout(
+                        "timed out after %d of %d RDMA transfers completed"
                         % (batch.completed_chunks, batch.total_chunks)
                     )
                     self._fail_transport(batch, error, None)
@@ -523,11 +576,11 @@ class RdmaReadScheduler:
 
     async def wait_async(
         self,
-        batch: RdmaReadBatch,
+        batch: RdmaTransferBatch,
         *,
         timeout: float | None = 30.0,
         idle_sleep: float = 0.0,
-    ) -> RdmaReadBatch:
+    ) -> RdmaTransferBatch:
         """Cooperatively drive progress from an asyncio task."""
         self._validate_wait_options(timeout, idle_sleep)
         deadline = None if timeout is None else self._clock() + float(timeout)
@@ -537,8 +590,8 @@ class RdmaReadScheduler:
                 if batch.done:
                     break
                 if deadline is not None and self._clock() >= deadline:
-                    error = RdmaReadTimeout(
-                        "timed out after %d of %d RDMA reads completed"
+                    error = RdmaTransferTimeout(
+                        "timed out after %d of %d RDMA transfers completed"
                         % (batch.completed_chunks, batch.total_chunks)
                     )
                     self._fail_transport(batch, error, None)
@@ -558,7 +611,7 @@ class RdmaReadScheduler:
         timeout: float | None = 30.0,
         idle_sleep: float = 0.0,
         on_complete: Callable[[], None] | None = None,
-    ) -> RdmaReadBatch:
+    ) -> RdmaTransferBatch:
         """Submit and synchronously wait for a complete read batch."""
         requests = tuple(requests)
         if any(
@@ -580,7 +633,7 @@ class RdmaReadScheduler:
         timeout: float | None = 30.0,
         idle_sleep: float = 0.0,
         on_complete: Callable[[], None] | None = None,
-    ) -> RdmaReadBatch:
+    ) -> RdmaTransferBatch:
         """Submit and asynchronously wait for a complete read batch."""
         requests = tuple(requests)
         if any(
@@ -604,7 +657,7 @@ class RdmaReadScheduler:
         timeout: float | None = 30.0,
         idle_sleep: float = 0.0,
         on_complete: Callable[[], None] | None = None,
-    ) -> RdmaReadBatch:
+    ) -> RdmaTransferBatch:
         """Submit and synchronously wait for a complete write batch."""
         requests = tuple(requests)
         if any(not isinstance(request, RdmaWriteRequest) for request in requests):
@@ -622,7 +675,7 @@ class RdmaReadScheduler:
         timeout: float | None = 30.0,
         idle_sleep: float = 0.0,
         on_complete: Callable[[], None] | None = None,
-    ) -> RdmaReadBatch:
+    ) -> RdmaTransferBatch:
         """Submit and asynchronously wait for a complete write batch."""
         requests = tuple(requests)
         if any(not isinstance(request, RdmaWriteRequest) for request in requests):
@@ -640,7 +693,9 @@ class RdmaReadScheduler:
         if self._closed:
             return
         if self._active is not None and not self._active.done:
-            error = RdmaReadError("RDMA read scheduler closed with work in flight")
+            error = RdmaTransferError(
+                "RDMA transfer scheduler closed with work in flight"
+            )
             self._active.error = error
             self._active._done = True
         self._active = None
@@ -649,7 +704,7 @@ class RdmaReadScheduler:
         self._closed = True
         self._close_owned(suppress=False)
 
-    def __enter__(self) -> "RdmaReadScheduler":
+    def __enter__(self) -> "RdmaTransferScheduler":
         return self
 
     def __exit__(self, *exc: Any) -> bool:
@@ -658,10 +713,10 @@ class RdmaReadScheduler:
 
     def _iter_chunks(
         self, requests: tuple[RdmaReadRequest | RdmaWriteRequest, ...]
-    ) -> Iterable[_ReadChunk]:
+    ) -> Iterable[_TransferChunk]:
         for request_index, request in enumerate(requests):
             for offset in range(0, request.length, self.chunk_size):
-                yield _ReadChunk(
+                yield _TransferChunk(
                     request_index=request_index,
                     request=request,
                     offset=offset,
@@ -669,7 +724,7 @@ class RdmaReadScheduler:
                 )
 
     def _refill(self) -> None:
-        posts: list[list[tuple[int, _ReadChunk, SendWR]]] = [
+        posts: list[list[tuple[int, _TransferChunk, SendWR]]] = [
             [] for _ in range(self.qp_count)
         ]
         made_progress = True
@@ -709,7 +764,7 @@ class RdmaReadScheduler:
             if not queued:
                 continue
             for wr_id, chunk, _ in queued:
-                self._pending[wr_id] = _PendingRead(qp_index, chunk)
+                self._pending[wr_id] = _PendingTransfer(qp_index, chunk)
             self.qps[qp_index].post_send([wr for _, _, wr in queued])
             self._outstanding[qp_index] += len(queued)
 
@@ -719,9 +774,9 @@ class RdmaReadScheduler:
             self._next_wr_id = 1 if wr_id == _MAX_WR_ID else wr_id + 1
             if wr_id not in self._pending:
                 return wr_id
-        raise RdmaReadError("no free RDMA work-request IDs")
+        raise RdmaTransferError("no free RDMA work-request IDs")
 
-    def _finish_success(self, batch: RdmaReadBatch) -> None:
+    def _finish_success(self, batch: RdmaTransferBatch) -> None:
         batch._done = True
         self._active = None
         self._chunk_iter = None
@@ -734,12 +789,14 @@ class RdmaReadScheduler:
 
     def _fail_transport(
         self,
-        batch: RdmaReadBatch,
+        batch: RdmaTransferBatch,
         error: BaseException,
         message: str | None,
     ) -> None:
-        if message is not None and not isinstance(error, (RdmaReadError, TimeoutError)):
-            wrapped = RdmaReadError("%s: %s" % (message, error))
+        if message is not None and not isinstance(
+            error, (RdmaTransferError, TimeoutError)
+        ):
+            wrapped = RdmaTransferError("%s: %s" % (message, error))
             wrapped.__cause__ = error
             error = wrapped
         batch.error = error
@@ -782,12 +839,12 @@ class RdmaReadScheduler:
 
     def _ensure_usable(self) -> None:
         if self._closed:
-            raise RuntimeError("RDMA read scheduler is closed")
+            raise RuntimeError("RDMA transfer scheduler is closed")
         if self._poisoned:
-            raise RuntimeError("RDMA read scheduler is poisoned; recreate its QPs")
+            raise RuntimeError("RDMA transfer scheduler is poisoned; recreate its QPs")
 
-    def _validate_batch(self, batch: RdmaReadBatch) -> None:
-        if not isinstance(batch, RdmaReadBatch) or batch._scheduler is not self:
+    def _validate_batch(self, batch: RdmaTransferBatch) -> None:
+        if not isinstance(batch, RdmaTransferBatch) or batch._scheduler is not self:
             raise ValueError("batch does not belong to this scheduler")
         if not batch.done and batch is not self._active:
             raise ValueError("batch is not active")
@@ -809,10 +866,11 @@ class RdmaReadScheduler:
 
 
 __all__ = [
-    "RdmaReadBatch",
-    "RdmaReadError",
+    "RdmaTransferBatch",
+    "RdmaTransferError",
     "RdmaReadRequest",
-    "RdmaReadScheduler",
-    "RdmaReadTimeout",
+    "RdmaTransferScheduler",
+    "RdmaTransferRequest",
+    "RdmaTransferTimeout",
     "RdmaWriteRequest",
 ]

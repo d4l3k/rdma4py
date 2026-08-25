@@ -59,14 +59,29 @@ from .enums import (
     WCStatus,
     WROpcode,
 )
-from .helpers import connect_rc, local_qp_info, QPInfo, reg_tensor, tensor_addr_len
-from .read_scheduler import (
-    RdmaReadBatch,
-    RdmaReadError,
+from .helpers import (
+    connect_rc,
+    local_qp_info,
+    QPInfo,
+    register_tensor,
+    reg_tensor,
+    release_tensor_owner,
+    tensor_addr_len,
+)
+from .transfer import (
     RdmaReadRequest,
-    RdmaReadScheduler,
-    RdmaReadTimeout,
+    RdmaTransferBatch,
+    RdmaTransferError,
+    RdmaTransferRequest,
+    RdmaTransferScheduler,
+    RdmaTransferTimeout,
     RdmaWriteRequest,
+)
+from .transport import (
+    RdmaAccess,
+    RdmaTransport,
+    RdmaTransportFactory,
+    RemoteMemory,
 )
 
 __all__ = [
@@ -113,14 +128,22 @@ __all__ = [
     "QPInfo",
     "connect_rc",
     "local_qp_info",
+    "register_tensor",
     "reg_tensor",
+    "release_tensor_owner",
     "tensor_addr_len",
-    # optional high-level read scheduler
-    "RdmaReadBatch",
-    "RdmaReadError",
+    # high-level connected transport
+    "RdmaAccess",
+    "RdmaTransport",
+    "RdmaTransportFactory",
+    "RemoteMemory",
+    # transfer scheduler
+    "RdmaTransferBatch",
+    "RdmaTransferError",
+    "RdmaTransferRequest",
+    "RdmaTransferScheduler",
+    "RdmaTransferTimeout",
     "RdmaReadRequest",
-    "RdmaReadScheduler",
-    "RdmaReadTimeout",
     "RdmaWriteRequest",
 ]
 

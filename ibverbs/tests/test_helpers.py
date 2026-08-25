@@ -60,6 +60,17 @@ def test_reg_tensor_rejects_cuda_tensor():
         ib.reg_tensor(None, tensor, ib.AccessFlags.LOCAL_WRITE)
 
 
+def test_release_tensor_owner_uses_public_or_raw_registration_hook():
+    calls = []
+    wrapped = SimpleNamespace(release_owner=lambda: calls.append("wrapped"))
+    raw = SimpleNamespace(_keepalive=lambda owner: calls.append(owner))
+
+    ib.release_tensor_owner(wrapped)
+    ib.release_tensor_owner(raw)
+
+    assert calls == ["wrapped", None]
+
+
 def test_connect_rc_negotiates_minimum_path_mtu():
     calls = []
 

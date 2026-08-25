@@ -136,7 +136,7 @@ class AdvancingClock:
 def make_scheduler(qp_count=2, queue_depth=2, chunk_size=4, auto_complete=True):
     cqs = [FakeCQ(auto_complete) for _ in range(qp_count)]
     qps = [FakeQP(cq) for cq in cqs]
-    scheduler = ib.RdmaReadScheduler(
+    scheduler = ib.RdmaTransferScheduler(
         qps,
         cqs,
         queue_depth=queue_depth,
@@ -220,7 +220,7 @@ def test_cancelled_async_wait_poisons_and_closes_owned_resources():
     async def cancel_wait():
         context = FakeContext(auto_complete=False)
         pd = FakePD(context)
-        scheduler = ib.RdmaReadScheduler.create(
+        scheduler = ib.RdmaTransferScheduler.create(
             context,
             pd,
             qp_count=1,
@@ -270,7 +270,7 @@ def test_create_allocates_owned_qps_and_cqs_on_shared_context_and_pd():
     context = FakeContext()
     pd = FakePD(context)
 
-    scheduler = ib.RdmaReadScheduler.create(
+    scheduler = ib.RdmaTransferScheduler.create(
         context,
         pd,
         qp_count=3,
@@ -295,7 +295,7 @@ def test_create_allocates_owned_qps_and_cqs_on_shared_context_and_pd():
 def test_connect_raises_read_atomic_limits_to_device_capability():
     context = FakeContext(max_qp_rd_atom=8)
     pd = FakePD(context)
-    scheduler = ib.RdmaReadScheduler.create(
+    scheduler = ib.RdmaTransferScheduler.create(
         context,
         pd,
         qp_count=2,
@@ -317,7 +317,7 @@ def test_connect_raises_read_atomic_limits_to_device_capability():
 def test_timeout_poisons_scheduler_and_closes_owned_resources():
     context = FakeContext(auto_complete=False)
     pd = FakePD(context)
-    scheduler = ib.RdmaReadScheduler.create(
+    scheduler = ib.RdmaTransferScheduler.create(
         context,
         pd,
         qp_count=2,
@@ -328,7 +328,7 @@ def test_timeout_poisons_scheduler_and_closes_owned_resources():
     request = ib.RdmaReadRequest(FakeMR(32), 0x1000, 1, 32)
     batch = scheduler.submit([request])
 
-    with pytest.raises(ib.RdmaReadTimeout):
+    with pytest.raises(ib.RdmaTransferTimeout):
         scheduler.wait(batch, timeout=0.15)
 
     assert scheduler.poisoned
@@ -349,7 +349,7 @@ def test_bad_completion_is_routed_to_batch_and_poisons_scheduler():
     wr_id = next(iter(scheduler._pending))
     cqs[0].ready.append(FakeWC(wr_id, error=ValueError("bad completion")))
 
-    with pytest.raises(ib.RdmaReadError, match="bad completion") as caught:
+    with pytest.raises(ib.RdmaTransferError, match="bad completion") as caught:
         scheduler.progress(batch)
 
     assert isinstance(caught.value.__cause__, ValueError)
@@ -369,7 +369,7 @@ def test_unknown_completion_id_is_rejected():
     batch = scheduler.submit([ib.RdmaReadRequest(FakeMR(4), 0x1000, 1, 4)])
     cqs[0].ready.append(FakeWC(9999))
 
-    with pytest.raises(ib.RdmaReadError, match="unknown wr_id"):
+    with pytest.raises(ib.RdmaTransferError, match="unknown wr_id"):
         scheduler.progress(batch)
 
     assert scheduler.poisoned
@@ -378,9 +378,9 @@ def test_unknown_completion_id_is_rejected():
 def test_post_failure_cleans_up_batch_state():
     cq = FakeCQ(auto_complete=False)
     qp = FakeQP(cq, fail_post=OSError("post failed"))
-    scheduler = ib.RdmaReadScheduler([qp], [cq], queue_depth=1, chunk_size=4)
+    scheduler = ib.RdmaTransferScheduler([qp], [cq], queue_depth=1, chunk_size=4)
 
-    with pytest.raises(ib.RdmaReadError, match="post failed"):
+    with pytest.raises(ib.RdmaTransferError, match="post failed"):
         scheduler.submit([ib.RdmaReadRequest(FakeMR(4), 0x1000, 1, 4)])
 
     assert scheduler.poisoned
@@ -396,9 +396,9 @@ def test_request_and_scheduler_validate_ranges_and_configuration():
     with pytest.raises(ValueError, match="address space"):
         ib.RdmaReadRequest(FakeMR(), (1 << 64) - 1, 0, 2)
     with pytest.raises(ValueError, match="at least one QP"):
-        ib.RdmaReadScheduler([], [])
+        ib.RdmaTransferScheduler([], [])
     with pytest.raises(ValueError, match="chunk_size"):
-        ib.RdmaReadScheduler([FakeQP(FakeCQ())], [FakeCQ()], chunk_size=1 << 32)
+        ib.RdmaTransferScheduler([FakeQP(FakeCQ())], [FakeCQ()], chunk_size=1 << 32)
 
 
 def test_empty_batch_completes_and_invokes_callback_without_posting():
@@ -424,14 +424,14 @@ def test_multi_qp_scheduler_reads_over_real_loopback(ctx, dev_name, first_active
     pd = ctx.alloc_pd()
     local = HostBuffer(pd, 64, fill=0)
     remote = HostBuffer(pd, 64, fill=0xA5)
-    initiator = ib.RdmaReadScheduler.create(
+    initiator = ib.RdmaTransferScheduler.create(
         ctx,
         pd,
         qp_count=2,
         queue_depth=4,
         chunk_size=8,
     )
-    responder = ib.RdmaReadScheduler.create(
+    responder = ib.RdmaTransferScheduler.create(
         ctx,
         pd,
         qp_count=2,
@@ -472,3 +472,14 @@ def test_multi_qp_scheduler_reads_over_real_loopback(ctx, dev_name, first_active
         local.close()
         remote.close()
         pd.close()
+
+
+def test_transfer_request_builds_direction_specific_requests():
+    memory = FakeMR(8)
+    remote = ib.RemoteMemory(0x1000, 1, 8)
+
+    read = ib.RdmaTransferRequest.read(memory, remote)
+    write = ib.RdmaTransferRequest.write(memory, remote)
+
+    assert isinstance(read, ib.RdmaReadRequest)
+    assert isinstance(write, ib.RdmaWriteRequest)

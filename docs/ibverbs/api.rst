@@ -16,10 +16,17 @@ Helpers
    :members:
    :undoc-members:
 
-Pipelined RDMA reads
---------------------
+Connected transport
+-------------------
 
-.. automodule:: ibverbs.read_scheduler
+.. automodule:: ibverbs.transport
+   :members:
+   :undoc-members:
+
+Pipelined RDMA transfers
+------------------------
+
+.. automodule:: ibverbs.transfer
    :members:
    :undoc-members:
 

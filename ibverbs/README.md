@@ -4,12 +4,13 @@ Low-level, Pythonic bindings for **libibverbs** (RDMA), designed as a
 foundation for building high-performance RDMA libraries in Python — including
 **GPUDirect** transfers to/from GPU memory.
 
-The bindings are a thin, faithful wrapper over the verbs API (device, PD, MR,
-CQ, QP, SRQ, AH, work requests, completions, async events) plus a small,
-optional set of RC connection helpers. They are written in Cython so the data
-path (`post_send` / `post_recv` / `poll`) compiles to direct C calls and
-releases the GIL, and so the `static inline` verbs fast-path functions are
-called correctly (they can't be reached through `dlsym`).
+The core bindings are a thin, faithful wrapper over the verbs API (device, PD,
+MR, CQ, QP, SRQ, AH, work requests, completions, async events). Optional Python
+policy layers provide RC connection helpers, a multi-QP transfer scheduler, and
+an opaque connected transport. The Cython data path (`post_send` / `post_recv`
+/ `poll`) compiles to direct C calls and releases the GIL, and the `static
+inline` verbs fast-path functions are called correctly (they cannot be reached
+through `dlsym`).
 
 - **No runtime dependencies.** Only libibverbs, which is `dlopen`ed at import.
 - **No torch / CUDA linkage.** GPUDirect works by registering an integer
@@ -103,6 +104,34 @@ for wc in cq.poll(16):
 Every resource is a context manager and frees its handle on `close()` /
 garbage collection; children hold references to their parents, so destruction
 order is always safe.
+
+## Connected transport API
+
+Applications that want an opaque, reusable data plane rather than individual
+verbs objects can use `RdmaTransportFactory`. The application still owns the
+control plane used to exchange `connection_info` between peers:
+
+```python
+factory = ib.RdmaTransportFactory.open(device_name=None, port=None)
+transport = factory.create_transport(qp_count=2, queue_depth=128)
+
+# Exchange this value through RPC/TCP/etc., then connect both peers.
+local_info = transport.bind()
+transport.connect(remote_info, incoming_access=ib.RdmaAccess.READ)
+
+local_mr = factory.register_tensor(local_tensor)
+remote = ib.RemoteMemory(remote_addr, remote_rkey, nbytes)
+await transport.read_many_async([
+    ib.RdmaTransferRequest.read(local_mr, remote)
+])
+
+transport.close()
+local_mr.close()
+factory.close()
+```
+
+`RdmaTransferScheduler` remains available for callers that already own their
+contexts, protection domains, and queue pairs.
 
 ## GPUDirect with torch tensors
 
