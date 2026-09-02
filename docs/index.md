@@ -1,7 +1,7 @@
 # rdma4py
 
 Low-level Python bindings for high-performance RDMA and direct GPU networking.
-The repository contains three independently installable packages.
+The repository contains four independently installable packages.
 
 ## EFA
 
@@ -23,9 +23,19 @@ queues, atomics, and GPUDirect registration.
 pip install ibverbs
 ```
 
-The EFA and ibverbs packages use Cython for inline provider dispatch, release
-the GIL on data path operations, load RDMA libraries at runtime, and publish
-one Linux `abi3` wheel for CPython 3.9 and newer.
+## UCX
+
+[`ucx`](ucx/index) provides low-level UCX (UCP) bindings with transport
+selection over TCP, ibverbs, EFA/SRD, and CUDA, including tag send/receive,
+workers, endpoints, and memory mappings.
+
+```bash
+pip install ucx
+```
+
+The EFA, ibverbs, and ucx packages use Cython for inline provider dispatch,
+release the GIL on data path operations, load native libraries at runtime,
+and publish one Linux `abi3` wheel for CPython 3.9 and newer.
 
 ## NVMe/RDMA
 
@@ -43,4 +53,5 @@ pip install nvmeof
 efa/index
 ibverbs/index
 nvmeof/index
+ucx/index
 ```

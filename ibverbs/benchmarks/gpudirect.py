@@ -331,7 +331,12 @@ def parse_args():
     parser.add_argument("--src-hca", required=True)
     parser.add_argument("--dst-hca", required=True)
     parser.add_argument("--port", type=int, default=1)
-    parser.add_argument("--qps", type=int, default=1)
+    parser.add_argument(
+        "--qps",
+        type=int,
+        default=16,
+        help="RC QPs per direction for bandwidth (16 saturates 400G links)",
+    )
     parser.add_argument("--queue-depth", type=int, default=64)
     parser.add_argument("--sizes", default=DEFAULT_SIZES)
     parser.add_argument("--warmup", type=int, default=100)

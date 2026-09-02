@@ -1,0 +1,68 @@
+[build-system]
+requires = ["setuptools>=77", "Cython>=3.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ucx"
+dynamic = ["version"]
+description = "Low-level Pythonic bindings for UCX (UCP), with CUDA, ibverbs, EFA and TCP transport support"
+readme = "README.md"
+requires-python = ">=3.9"
+license = "BSD-3-Clause"
+license-files = ["LICENSE"]
+authors = [{ name = "Tristan Rice" }]
+keywords = ["ucx", "ucp", "rdma", "ibverbs", "efa", "cuda", "gpudirect", "networking"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Cython",
+    "Programming Language :: Python :: 3",
+    "Topic :: System :: Networking",
+]
+# No runtime dependencies: the library only needs libucp/libucs at load time.
+dependencies = []
+
+[tool.setuptools.dynamic]
+version = { attr = "ucx._version.__version__" }
+
+[project.optional-dependencies]
+test = ["pytest>=7", "numpy"]
+gpu = ["torch"]
+
+[project.urls]
+Documentation = "https://d4l3k.github.io/rdma4py/ucx/"
+Homepage = "https://github.com/d4l3k/rdma4py"
+Repository = "https://github.com/d4l3k/rdma4py"
+
+[tool.setuptools]
+package-dir = { "" = "src" }
+include-package-data = false
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+markers = [
+    "integration: exercises real UCX transports (loopback / two-NIC)",
+    "gpu: requires a CUDA GPU and torch (CUDA memory)",
+]
+testpaths = ["tests"]
+
+# Single abi3 wheel per platform (works on CPython 3.9+). The extension is
+# built against the UCX headers but dlopens libucp/libucs at runtime, so the
+# build image only needs the -devel headers; the wheel has no external NEEDED
+# library and is trivially manylinux-compliant.
+[tool.cibuildwheel]
+# cibuildwheel selects a CPython build environment; setup.py retags the
+# resulting extension as cp39-abi3 via Py_LIMITED_API.
+build = "cp39-*"
+build-frontend = "build"
+skip = ["*-musllinux*"]
+test-requires = ["pytest", "numpy"]
+# Hardware/GPU tests self-skip when no UCX transports/CUDA are present in CI.
+test-command = "pytest -rs -m 'not gpu' {package}/tests"
+
+[tool.cibuildwheel.linux]
+# manylinux images are AlmaLinux-based (dnf/yum).
+before-all = "dnf install -y ucx-devel || yum install -y ucx-devel"

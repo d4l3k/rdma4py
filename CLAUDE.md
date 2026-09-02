@@ -1,10 +1,12 @@
 # rdma4py Repository Guide
 
-This repository contains three independently installable packages:
+This repository contains four independently installable packages:
 
 - `efa`: low-level AWS EFA/SRD bindings and EFA direct-verbs support.
 - `ibverbs`: general low-level libibverbs and RDMA-CM bindings.
 - `nvmeof`: a pure-Python NVMe/RDMA initiator layered on `ibverbs`.
+- `ucx`: low-level UCX (UCP) bindings with TCP, ibverbs, EFA, and CUDA
+  transport selection. Consult `ucx/CLAUDE.md` before changing those bindings.
 
 Keep package boundaries explicit. General verbs behavior belongs in
 `ibverbs`; EFA provider behavior belongs in `efa`; NVMe controller, namespace,
@@ -23,6 +25,7 @@ source .venv/bin/activate
 pip install -e "./efa[test]"
 pip install -e "./ibverbs[test]"
 pip install -e "./nvmeof[test]"
+pip install -e "./ucx[test]"
 ```
 
 Run the package suites independently:
@@ -31,6 +34,7 @@ Run the package suites independently:
 RDMA4PY_SKIP_HARDWARE_TESTS=1 .venv/bin/python -m pytest -rs -m "not gpu" efa
 RDMA4PY_SKIP_HARDWARE_TESTS=1 .venv/bin/python -m pytest -rs -m "not gpu" ibverbs
 .venv/bin/python -m pytest -rs -m "not gpu" nvmeof
+RDMA4PY_SKIP_HARDWARE_TESTS=1 .venv/bin/python -m pytest -rs -m "not gpu" ucx
 ```
 
 Hardware, GPU, and real NVMe/RDMA target tests must skip clearly when their

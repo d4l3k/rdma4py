@@ -1,0 +1,4 @@
+include README.md CLAUDE.md BENCHMARKS.md LICENSE MANIFEST.in pyproject.toml setup.py
+include src/ucx/*.pyx src/ucx/*.pxd
+recursive-include tests *.py
+recursive-include benchmarks *.py

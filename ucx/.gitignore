@@ -1,0 +1,15 @@
+# ---> Python
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Cython build artifacts (rebuilt from .pyx/.pxd via setup.py).
+src/ucx/_ucx.c
+src/ucx/*.so
+build/
+dist/
+*.egg-info/
+
+# Test / lint caches.
+.pytest_cache/
+.ruff_cache/
